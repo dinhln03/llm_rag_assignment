@@ -1,0 +1,11 @@
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+& \multicolumn{2}{c}{Evaluation set ($n=21$)} & \multicolumn{2}{c}{All RES ($n=51$)}\\
+\cmidrule(lr){2-3}\cmidrule(l){4-5}
+Retriever & Hit@5 & MRR@5 & Hit@5 & MRR@5\\
+\midrule
+Dense (baseline, vietnamese-sbert) & 0.190 & 0.123 & 0.176 & 0.111\\
+BM25 & 0.857 & 0.644 & 0.706 & 0.494\\
+Hybrid (RRF of dense and BM25) & 0.333 & 0.190 & 0.392 & 0.212\\
+\bottomrule
+\end{tabular}

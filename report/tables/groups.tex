@@ -1,0 +1,20 @@
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+System & Cosine & Jaccard & Token Overlap & BLEU & ROUGE-L\\
+\midrule
+\multicolumn{6}{@{}l}{\emph{answerable ($n=21$)}}\\
+\quad Baseline (dense) & 0.5935 & 0.2174 & 0.1691 & 0.0792 & 0.1552\\
+\quad Hybrid RAG (BM25 + dense) & 0.6050 & 0.2190 & 0.1825 & 0.0940 & 0.1658\\
+\quad BM25 RAG & 0.6003 & 0.2411 & 0.1865 & 0.0915 & 0.1653\\
+\quad Agent (RAG) & 0.6800 & $\mathbf{0.3312}$ & $\mathbf{0.4156}$ & $\mathbf{0.3521}$ & $\mathbf{0.2455}$\\
+\quad Agent (RAG + Web) & $\mathbf{0.6908}$ & 0.3136 & 0.3818 & 0.3176 & 0.2224\\
+\quad Agent (RAG + official Web) & 0.6786 & 0.3059 & 0.3905 & 0.3217 & 0.2264\\
+\multicolumn{6}{@{}l}{\emph{not in corpus ($n=79$)}}\\
+\quad Baseline (dense) & 0.5921 & 0.2269 & 0.1818 & 0.1014 & 0.1687\\
+\quad Hybrid RAG (BM25 + dense) & 0.5884 & 0.2236 & 0.1832 & 0.1042 & 0.1653\\
+\quad BM25 RAG & 0.6089 & 0.2352 & 0.1923 & 0.1117 & 0.1730\\
+\quad Agent (RAG) & 0.6404 & 0.2929 & 0.3896 & 0.2891 & 0.2182\\
+\quad Agent (RAG + Web) & $\mathbf{0.6745}$ & $\mathbf{0.3806}$ & $\mathbf{0.4734}$ & $\mathbf{0.3525}$ & $\mathbf{0.3052}$\\
+\quad Agent (RAG + official Web) & 0.6594 & 0.3530 & 0.4455 & 0.3410 & 0.2821\\
+\bottomrule
+\end{tabular}

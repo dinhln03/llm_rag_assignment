@@ -1,0 +1,16 @@
+\begin{tabular}{@{}lrrrrrrr@{}}
+\toprule
+& \multicolumn{3}{c}{Answer} & \multicolumn{4}{c}{Agent behaviour}\\
+\cmidrule(lr){2-4}\cmidrule(l){5-8}
+System & chars & words & ``no info'' & tool calls & web used & cites TVPL & latency (s)\\
+\midrule
+Baseline (dense) & 479 & 97 & 60\,\% & -- & -- & -- & --\\
+Hybrid RAG (BM25 + dense) & 491 & 99 & 64\,\% & -- & -- & -- & --\\
+BM25 RAG & 491 & 99 & 61\,\% & -- & -- & -- & --\\
+Agent (RAG) & 1\,276 & 254 & 27\,\% & 2.06 & 0\,\% & -- & 4.6\\
+Agent (RAG + Web) & 1\,302 & 256 & 15\,\% & 2.50 & 61\,\% & 49\,\% & 11.1\\
+Agent (RAG + official Web) & 1\,280 & 250 & 10\,\% & 2.51 & 65\,\% & 0\,\% & 14.5\\
+\midrule
+Reference answers (RES) & 1\,506 & 321 & & & & & \\
+\bottomrule
+\end{tabular}

@@ -1,0 +1,939 @@
+\documentclass[11pt,a4paper]{article}
+% ======================= EDIT YOUR PERSONAL INFORMATION HERE =======================
+\newcommand{\studentname}{Luong Nguyen Dinh}
+\newcommand{\studentid}{2570763}
+\newcommand{\instructor}{Assoc.\ Prof.\ Quan Thanh Tho}
+% ===================================================================================
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{tabularx}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage{subcaption}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage[hidelinks]{hyperref}
+\usepackage[capitalise,noabbrev]{cleveref}
+\usepackage{tcolorbox}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,calc,fit}
+\usepackage{fancyhdr}
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{\small Large Language Models -- RAG Assignment}
+\rhead{\small \studentname}
+\cfoot{\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\setlength{\headheight}{14pt}
+
+\definecolor{codegray}{HTML}{52514e}
+\definecolor{vizblue}{HTML}{257de0}
+\definecolor{vizorange}{HTML}{f47230}
+\lstset{basicstyle=\ttfamily\footnotesize,columns=fullflexible,keepspaces=true,
+        commentstyle=\color{codegray},frame=single,rulecolor=\color{codegray!40},
+        xleftmargin=1em,framexleftmargin=0.5em,breaklines=true,showstringspaces=false,
+        literate={Đ}{{\DJ}}1 {đ}{{\dj}}1}
+\setlist{itemsep=1pt,topsep=3pt}
+\setlength{\emergencystretch}{3em}
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\tablefrom}[1]{\IfFileExists{tables/#1.tex}{\input{tables/#1.tex}}{\fbox{missing table #1}}}
+% a framed box for the demonstration transcripts
+\newtcolorbox{transcript}[1]{colback=black!2,colframe=black!30,boxrule=0.4pt,arc=1pt,
+  left=5pt,right=5pt,top=3pt,bottom=3pt,fonttitle=\small\bfseries,coltitle=black,
+  colbacktitle=black!8,title={#1},fontupper=\small}
+
+\begin{document}
+% ================================================================ title page
+\begin{titlepage}
+\centering
+{\large HO CHI MINH CITY UNIVERSITY OF TECHNOLOGY (HCMUT)\\
+Faculty of Computer Science and Engineering\par}
+\vspace{1.2cm}
+\includegraphics[height=4cm]{hcmut_logo.png}\par
+\vspace{1.2cm}
+{\Huge\bfseries Large Language Models\par}
+\vspace{0.6cm}
+{\LARGE Assignment: Retrieval-Augmented Generation\par}
+\vspace{0.4cm}
+{\Large Improving a Vietnamese Legal Question-Answering Baseline\\[2pt]
+\normalsize (data analysis of the corpus and the RES question set, lexical and hybrid retrieval,\\
+and a tool-using LangGraph agent with corpus and web search)\par}
+\vspace{3cm}
+\begin{tabular}{rl}
+Instructor: & \instructor\\[4pt]
+Student: & \studentname\\[4pt]
+Student ID: & \studentid\\
+\end{tabular}
+\vfill
+{\large December 2026\par}
+\end{titlepage}
+
+
+\begin{abstract}
+\noindent
+This report improves the retrieval-augmented generation (RAG) baseline of the course assignment, a
+question-answering system over 16\,440 Vietnamese legal documents evaluated on the RES set of 2\,745
+question--answer pairs. We first explore both datasets. This exploration shapes every later decision. The questions are
+mostly about banking (72.9\,\% of them), while the corpus is mostly about labour, employment and the civil service.
+Only 8 of the 315 documents cited by the reference answers are in the corpus. As a result, only 51 RES pairs (21 of the 100 we evaluate)
+can be answered from the corpus at all.
+We then diagnose the baseline retriever. Its embedding model reads at most 256 tokens, but 96\,\% of the 2\,000-character chunks are
+longer, so on average half of each chunk is never embedded. It finds the cited document in the top~5 for only
+19\,\% of the answerable questions.
+We compare three improvements against the baseline, using the same LLM (\code{gpt-5.4-mini}) for every system.
+\emph{(i)} BM25 lexical retrieval raises Hit@5 from 0.190 to 0.857.
+\emph{(ii)} Reciprocal-rank fusion of BM25 with the dense retriever reaches only 0.333.
+\emph{(iii)} A ReAct agent built with LangGraph searches the corpus with BM25 and, when the corpus is insufficient, searches
+the web.
+With the baseline prompt, better retrieval alone does not significantly change the five answer metrics. The agents improve all
+five metrics significantly ($p<0.001$, paired Wilcoxon test). The best agent (RAG + Web) raises ROUGE-L from 0.166 to 0.288
+and Cosine similarity from 0.592 to 0.678. Restricting web search to official government sites keeps 50--81\,\% of the
+web gain, which bounds the effect of possible answer leakage from the site the references appear to come from. We
+also show that the token-level metrics depend strongly on answer length (Spearman $\rho$ up to 0.76), and we discuss what
+this implies for interpreting the gains. All code, results and the scripts that regenerate every table and figure are provided.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+%=====================================================================================
+\section{Introduction}
+%=====================================================================================
+Legal questions from citizens and businesses are a natural target for large language models (LLMs), and also a dangerous
+one. A fluent answer that cites a non-existent decree, or a repealed one, is worse than no answer. Retrieval-augmented
+generation (RAG) \cite{lewis2020,gao2023survey} addresses this by retrieving passages from a document collection and asking
+the LLM to answer from them. The assignment \cite{quan2025assignment} provides a simple RAG baseline for Vietnamese law:
+documents are cut into 2\,000-character chunks, embedded with a Vietnamese Sentence-BERT model, stored in FAISS, and the
+top-5 chunks are passed to a small LLM. The task is to improve this system on five answer-similarity metrics (Cosine,
+Jaccard, Token Overlap, BLEU and ROUGE-L) over at least 100 pairs of the RES dataset.
+
+A RAG system can fail at two points. Retrieval can miss the relevant passage, or the generator can fail to use it.
+Before optimising either point, we asked a simpler question: \emph{can the corpus answer the test questions at all?}
+\Cref{sec:data} shows that for most questions it cannot. This finding shapes the rest of the work.
+
+\paragraph{Objectives.} Following the grading criteria of the assignment, we
+\begin{enumerate}[label=(O\arabic*)]
+  \item explore the legal corpus and the RES dataset: their size, structure, topics and how well they match each other
+        (\cref{sec:data});
+  \item reproduce the baseline under a controlled protocol and diagnose its weaknesses (\cref{sec:setup,sec:diagnosis});
+  \item improve the retriever (BM25, hybrid fusion) and the integration of retrieval with generation (a tool-using agent
+        with corpus and web search), and measure each change against the baseline with paired statistical tests
+        (\cref{sec:method,sec:results});
+  \item demonstrate the systems on example questions and provide reproducible instructions (\cref{sec:demo,sec:repro}).
+\end{enumerate}
+
+\paragraph{Contributions.}
+\begin{itemize}
+  \item A data analysis showing a strong topic mismatch between questions and corpus. Only 1.9\,\% of RES pairs cite a document
+        that is in the corpus, and the 21 answerable pairs among the first 100 all cite the same notice.
+  \item A diagnosis of the dense baseline retriever. It embeds about half of each chunk and finds the cited document for 19\,\% of
+        answerable questions. A BM25 retriever over the same chunks finds it for 86\,\%.
+  \item A LangGraph ReAct agent with two tools (BM25 corpus search and web search). It improves all five metrics
+        significantly, by +74\,\% in ROUGE-L and +14\,\% in Cosine similarity over the baseline.
+  \item Two controls for interpreting these gains. A web-search variant restricted to official government domains estimates
+        how much of the gain comes from possible answer leakage. A length analysis shows how much the metrics reward
+        longer answers.
+\end{itemize}
+
+%=====================================================================================
+\section{Background and related work}\label{sec:background}
+%=====================================================================================
+\paragraph{Retrieval-augmented generation.} RAG \cite{lewis2020} conditions a generator on passages returned by a retriever,
+so that answers can be grounded in, and updated with, an external collection rather than the model's parameters alone.
+Gao et al.\ \cite{gao2023survey} survey the design space. It covers chunking, the choice of retriever, re-ranking and fusion, prompt design,
+and ``modular'' or agentic pipelines in which the model decides when and what to retrieve.
+
+\paragraph{Dense retrieval.} Bi-encoders map queries and passages to vectors and retrieve by vector similarity
+\cite{karpukhin2020}. Sentence-BERT \cite{reimers2019} fine-tunes BERT in a Siamese set-up to produce such sentence
+embeddings. The baseline uses \code{keepitreal/vietnamese-sbert}, a Sentence-BERT model built on PhoBERT \cite{nguyen2020phobert}
+with a maximum input of 256 tokens. Vectors are stored in FAISS \cite{johnson2019}. Dense retrievers capture paraphrases well,
+but they are known to generalise poorly to new domains and to match exact identifiers badly: on the BEIR benchmark, BM25 remains
+a strong zero-shot baseline that many dense models fail to beat \cite{thakur2021beir}.
+
+\paragraph{Lexical retrieval.} BM25 \cite{robertson2009} scores a passage $d$ for a query $q$ by the query terms it contains,
+weighting rare terms more and saturating repeated ones:
+\begin{equation}\label{eq:bm25}
+  \mathrm{BM25}(q,d)=\sum_{t\in q}\mathrm{IDF}(t)\,
+  \frac{f(t,d)\,(k_1+1)}{f(t,d)+k_1\bigl(1-b+b\,\frac{|d|}{\mathrm{avgdl}}\bigr)},\qquad
+  \mathrm{IDF}(t)=\ln\Bigl(1+\frac{N-n(t)+0.5}{n(t)+0.5}\Bigr),
+\end{equation}
+where $f(t,d)$ is the frequency of term $t$ in $d$, $|d|$ the length of $d$, $\mathrm{avgdl}$ the mean passage length, $N$ the
+number of passages and $n(t)$ the number of passages containing $t$. We use the BM25S implementation \cite{lu2024bm25s}.
+
+\paragraph{Hybrid retrieval.} Reciprocal rank fusion (RRF) \cite{cormack2009} merges ranked lists using ranks only, which avoids
+calibrating BM25 scores against vector distances:
+\begin{equation}\label{eq:rrf}
+  \mathrm{RRF}(d)=\sum_{r\in\mathcal{R}}\frac{w_r}{k+\mathrm{rank}_r(d)},
+\end{equation}
+with $k=60$ in the original paper and $w_r=1$ for an unweighted fusion.
+
+\paragraph{Tool-using agents.} ReAct \cite{yao2023} interleaves reasoning with actions such as search calls, and lets the
+model observe each result before it decides the next step. WebGPT \cite{nakano2021} showed that an LLM can answer
+questions by browsing the web and citing its sources. Toolformer \cite{schick2023} showed that LLMs can learn to call external
+tools. We implement the ReAct loop with LangGraph \cite{langgraph}.
+
+\paragraph{Evaluation and contamination.} The assignment's metrics are lexical (Jaccard, Token Overlap, a unigram BLEU
+\cite{papineni2002}, ROUGE-L \cite{lin2004}) plus the cosine similarity of sentence embeddings \cite{manning2008}. These metrics compare an answer
+with one reference, so they reward answers that copy the reference's wording. When a system can search the web, it may
+retrieve the very page a reference answer was taken from. This is a form of test-set contamination \cite{sainz2023}, which
+we control for explicitly in \cref{sec:leakage}.
+
+%=====================================================================================
+\section{Data exploration}\label{sec:data}
+%=====================================================================================
+The assignment provides two datasets: a corpus of legal documents (\code{Dataset/export\_1/}, one \code{.txt} file per
+document) and the RES question--answer set (\code{RES.xlsx}). All statistics below are computed by
+\code{report/make\_assets.py}. The topic analysis follows \code{notebooks/EDA\_topic.ipynb}.
+
+\subsection{The legal corpus}
+\begin{table}[t]
+\centering
+\caption{The legal corpus. ``Syllables'' are whitespace-separated tokens (Vietnamese words are written as separate
+syllables). The document number is taken from the file name, e.g.\ \code{01\_2008\_CT-UBND.txt}; the issue year from the
+file name or, failing that, from the date line in the document header.}
+\label{tab:corpus}
+\tablefrom{corpus}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/corpus.pdf}
+\caption{The legal corpus. (a) Document types inferred from the type code in the document number. (b) Issue decades.
+(c) Document length on a log scale; the orange line marks the 2\,000-character chunk size of the baseline.}
+\label{fig:corpus}
+\end{figure}
+
+\Cref{tab:corpus,fig:corpus} summarise the corpus. It contains 16\,440 documents and 329 million characters. The documents are long and
+heavy-tailed: the median is 12\,270 characters, the 90th percentile 38\,814 and the longest 798\,241. With the baseline's
+2\,000/50-character splitter they produce 176\,506 chunks, a median of 7 per document. Four further observations matter
+for retrieval.
+\begin{itemize}
+  \item \textbf{Mostly local administrative documents.} Decisions (QĐ, 53.7\,\%), resolutions (NQ, 10.8\,\%), plans
+        (KH, 8.0\,\%) and circulars (TT, 8.2\,\%) dominate. Decrees (NĐ, 1.8\,\%) and National Assembly laws (QH, 0.1\,\%)
+        are rare. Many decisions are issued by provincial People's Committees (suffix \code{-UBND}).
+  \item \textbf{Document numbers are not unique.} The 16\,440 files carry only 11\,982 distinct numbers, and 2\,547 numbers
+        are shared by 7\,005 files. Different provinces reuse the same number, e.g.\ \code{01/2008/CT-UBND}. A
+        document number therefore identifies a document only approximately. We return to this point when defining
+        ``answerable'' questions.
+  \item \textbf{Mostly older documents.} 70\,\% of the documents were issued in 2010 or later, but only 1\,116 (6.8\,\%) in
+        2024--2025 and just 25 in 2025.
+  \item \textbf{Topic.} We extracted the title (the line after the document type) of 15\,698 documents. 63.9\,\% of the titles contain
+        a labour, employment, civil-service or social-insurance keyword (e.g.\ ``administrative procedures in the field
+        of employment of the Department of Labour, Invalids and Social Affairs of Binh Dinh province''). Only
+        1.5\,\% contain a banking or credit keyword.
+\end{itemize}
+
+\subsection{The RES question--answer set}
+\begin{table}[t]
+\centering
+\caption{The RES dataset. A pair is \emph{answerable} when one of the document numbers in its \emph{So hieu VBPL} (document number) column
+(the document the reference answer cites) is the number of a corpus document.}
+\label{tab:res}
+\tablefrom{res}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/res.pdf}
+\caption{Questions vs.\ corpus. (a) Share of RES questions and of corpus titles containing a keyword of each topic (same
+keyword lists for both). (b) RES pairs by whether the document cited by the reference answer is in the corpus. (c) The ten
+documents cited most often by RES reference answers; none of them is in the corpus.}
+\label{fig:res}
+\end{figure}
+
+RES (\cref{tab:res}) has 2\,745 pairs with three useful columns: the question, the reference answer, and the number of
+the legal document the answer cites (column \emph{So hieu VBPL}, extracted automatically, with the value ``could not be
+extracted'' for 772 pairs). A further 132 rows contain the answer of another system (``URAx-Law'') with manual correctness
+labels. We do not use them.
+\begin{itemize}
+  \item \textbf{Questions are specific and long}: median 30 syllables. Typical examples are ``What kind of authentication is Soft OTP, what
+        types are there, and what requirements must Soft OTP software meet?'' and ``On which days will HDBank close for the 2025
+        Lunar New Year?''.
+  \item \textbf{Reference answers are long and follow a fixed editorial style}: median 1\,426 characters (308
+        syllables). They often start with a heading question, continue with ``Pursuant to point~d, clause~3, Article~11 of
+        Circular \ldots'', and sometimes end with ``(Image from the Internet)''. The style is that of the legal news portal
+        \code{thuvienphapluat.vn}, which suggests the answers were collected from it. This matters for the web-search
+        experiments (\cref{sec:leakage}).
+  \item \textbf{The topics do not match the corpus} (\cref{fig:res}a). 72.9\,\% of questions contain a banking or credit
+        keyword, against 1.5\,\% of corpus titles. Labour, employment and civil-service keywords appear in 2.0\,\% of questions but 63.9\,\% of titles.
+  \item \textbf{The cited documents are recent and absent} (\cref{fig:res}b,c). The answers cite 315 distinct documents, and
+        only 8 of them are in the corpus. The most cited are banking regulations from 2024--2025, e.g.\ Decree 52/2024/NĐ-CP on
+        non-cash payments and Circular 17/2024/TT-NHNN on payment accounts. Of the citations whose document number
+        contains a year, 56\,\% point to documents issued in 2024 or later, a period with few corpus documents.
+        Only \textbf{51 pairs (1.9\,\%)} cite a document present in the corpus.
+\end{itemize}
+
+\paragraph{The evaluation set.} As the assignment requires at least 100 pairs and its baseline code takes the first rows
+(\code{df.head(100)}), we evaluate every system on the \emph{first 100 pairs}. Of these, 21 are answerable, and all 21
+cite the same document, Notice 6150/TB-BLĐTBXH on the 2025 public holidays. They ask when a particular bank (VPBank,
+OCB, Vietcombank, \ldots) closes for Tet, Reunification Day or National Day 2025. The notice gives the schedule for civil servants and the
+options for employers, but does not name the banks, so even these questions are only partly answerable from the
+corpus. The other 79 cite documents outside the corpus (e.g.\ the first question, on Soft OTP, cites Circular
+50/2024/TT-NHNN).
+
+\subsection{Implications for system design}\label{sec:implications}
+\begin{enumerate}[label=(\alph*)]
+  \item \textbf{Retrieval improvements have a ceiling.} A better retriever can help at most the 21 answerable questions.
+        For the other 79, no chunk of the corpus contains the answer, and the best a corpus-only system can do is say so.
+  \item \textbf{External knowledge is needed} for most questions. This motivates a web-search tool.
+  \item \textbf{Exact identifiers matter.} Questions name banks, products (``Soft OTP'') and document numbers. Lexical retrieval
+        matches these directly.
+  \item \textbf{The metrics reward long answers in the reference style.} References are about three times longer than the
+        baseline's answers (\cref{sec:length}).
+  \item \textbf{Leakage risk.} If references were taken from a public website, web search can find them. We therefore
+        test a variant that may only use official government sites.
+\end{enumerate}
+
+%=====================================================================================
+\section{Experimental setup}\label{sec:setup}
+%=====================================================================================
+\subsection{Baseline}
+We re-implemented the baseline of the assignment exactly, with one exception. Each document is lower-cased with newlines
+replaced by spaces and split with LangChain's \code{RecursiveCharacterTextSplitter} (2\,000 characters, overlap 50). The
+chunks are embedded with \code{keepitreal/vietnamese-sbert} (768 dimensions) into an exact FAISS index with the default
+$L_2$ distance of LangChain's \code{FAISS} store. The top $k=5$ chunks are joined into the prompt of the baseline notebook
+(\cref{app:prompts}), which ends with ``Answer as concisely and accurately as possible''. The exception is the
+LLM. Every system in this report, the baseline included, uses OpenAI's \code{gpt-5.4-mini} through
+\code{langchain-openai}. Settings: temperature 0, reasoning disabled (\code{reasoning\_effort="none"}), at most 1\,024
+output tokens. Because all systems share the same generator, the differences between them come from retrieval, prompting and
+control flow. Absolute scores are not comparable with runs of the original notebook, which used Qwen1.5-1.8B.
+
+\subsection{Evaluation protocol}\label{sec:protocol}
+\paragraph{Questions.} The first 100 RES pairs, answered once by every system and saved to
+\code{artifacts/results/<system>\_gpt-5.4-mini.csv}. No call failed in any run.
+
+\paragraph{Answer metrics.} We use the five metrics of the assignment, with the code of the baseline notebook moved
+unchanged into \code{src/rag\_assignment/metrics.py}, so that every system is scored by identical code. Texts are normalised
+(lower-cased, punctuation removed) and split on whitespace into syllables. Let $W_{\hat y}$ and $W_y$ be the token lists
+of the answer and of the reference. Then:
+\begin{itemize}
+  \item \emph{Cosine}: cosine similarity of the \code{vietnamese-sbert} embeddings of answer and reference. The same model
+        is used for all systems, so a better retriever embedding cannot inflate this metric.
+  \item \emph{Jaccard}: $|W_{\hat y}\cap W_y|/|W_{\hat y}\cup W_y|$ over token sets.
+  \item \emph{Token Overlap}: matched reference tokens over $|W_y|$ (counts clipped as multisets, as in the baseline code).
+        It is a recall measure.
+  \item \emph{BLEU}: unigram precision $\times$ brevity penalty, $\mathrm{BP}=\exp(1-|W_y|/|W_{\hat y}|)$ when the
+        answer is shorter than the reference, else 1.
+  \item \emph{ROUGE-L}: F-measure of the longest common subsequence of the two token lists.
+\end{itemize}
+
+\paragraph{Statistical test.} All systems answer the same questions, so we compare each system with the baseline per
+question using the paired Wilcoxon signed-rank test \cite{wilcoxon1945} (two-sided). We report significance at the 5\,\%,
+1\,\% and 0.1\,\% levels and do not correct for multiple comparisons. The main effects have $p<0.001$ on every metric, so a
+Bonferroni correction over the 25 comparisons would not change them.
+
+\paragraph{Retrieval metrics.} For an answerable question, a retrieved chunk is a \emph{hit} when its file's document number
+is one of the numbers cited by the reference. Hit@5 is the share of questions with a hit in the top~5, and MRR@5 is the mean of
+$1/\text{rank}$ of the first hit (0 if none). These metrics need no LLM and are deterministic, so we also report them on all 51
+answerable RES pairs. Because document numbers can be shared (\cref{sec:data}), a hit could in principle be a different
+document with the same number. Here this cannot happen: each of the 8 cited numbers that occur in the corpus belongs to
+exactly one file.
+
+\paragraph{Groups.} We report the answer metrics separately for the 21 answerable and the 79 not-in-corpus questions,
+because different methods can help each group.
+
+\subsection{Platform and software}
+Experiments ran on a laptop with an Intel Core i7-12700H, 46\,GB RAM and an NVIDIA GeForce RTX 3050 Laptop GPU (4\,GB).
+The GPU is used only to embed the corpus (about one hour for 176\,506 chunks) and the questions. Software: Python
+3.12.11, LangChain 1.5, LangGraph 1.2, langchain-openai 1.8, FAISS 1.16 (CPU), BM25S 0.3.17, sentence-transformers 6.3,
+PyTorch 2.11 (CUDA 12.8), SciPy 1.18. The environment is managed by \code{uv} and pinned in \code{uv.lock}.
+The code is a small package, \code{src/rag\_assignment}, used by the notebooks. Its layout is given in \cref{app:structure}.
+
+%=====================================================================================
+\section{Diagnosis of the baseline}\label{sec:diagnosis}
+%=====================================================================================
+Before changing anything, we measured where the baseline fails.
+\begin{enumerate}[label=(\roman*)]
+  \item \textbf{Most of each chunk is not embedded.} \code{vietnamese-sbert} truncates its input at 256 tokens. On a
+        random sample of 1\,500 chunks the median chunk has 531 tokens. 96.2\,\% of chunks exceed the limit, and on average
+        only 51\,\% of a chunk's tokens reach the embedding. Text in the second half of a chunk cannot be found by dense search.
+  \item \textbf{Dense retrieval misses the cited document.} Hit@5 is 0.190 on the 21 answerable evaluation questions (4 of
+        21) and 0.176 on all 51 answerable pairs (\cref{tab:retrieval}). For the HDBank question in
+        \cref{sec:demo}, the top~5 contains the holiday notices for 2021, 2023 and 2024 but not Notice 6150 for 2025.
+  \item \textbf{The model then declines to answer.} 60\,\% of baseline answers state that the context lacks the
+        information (\cref{tab:behaviour}). This is the correct behaviour for the 79 not-in-corpus questions, but it scores low
+        against long references.
+  \item \textbf{Answers are short.} Following ``answer as concisely as possible'', the baseline answers average 479
+        characters (97 syllables), against 1\,506 characters (321 syllables) for the references. The median brevity
+        penalty of a baseline answer is 0.13, so its BLEU is capped at 0.13 even if every word matches.
+\end{enumerate}
+(i) and (ii) are retrieval problems, which we address with lexical and hybrid retrieval. (iii) is a knowledge problem: the
+corpus lacks most answers. We address it with an agent that can also search the web. (iv) is a generation problem, which the
+agent's prompt changes as a side effect. We measure this effect separately in \cref{sec:length}.
+
+%=====================================================================================
+\section{Methods}\label{sec:method}
+%=====================================================================================
+\Cref{fig:systems} shows the two families of systems. The first keeps the baseline pipeline and prompt and replaces only
+the retriever. The second replaces the fixed pipeline with an agent.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  box/.style={draw=black!55, rounded corners=2pt, minimum height=8mm, align=center, font=\footnotesize, inner sep=3pt},
+  ret/.style={box, fill=vizblue!10},
+  llm/.style={box, fill=vizorange!15},
+  arr/.style={-{Stealth[length=1.8mm]}, black!70},
+  lbl/.style={font=\scriptsize, text=black!70, align=center},
+  title/.style={font=\small\bfseries, anchor=west}]
+% ---------------- (a) retrieve-then-generate
+\node[box] (q) {Question};
+\node[ret, right=5mm of q] (r) {Retriever\\[-1pt]{\scriptsize dense $\mid$ BM25 $\mid$ RRF}};
+\node[box, right=5mm of r] (c) {Top-5\\[-1pt]chunks};
+\node[box, right=5mm of c] (p) {Baseline prompt\\[-1pt]{\scriptsize ``answer concisely''}};
+\node[llm, right=5mm of p] (m) {LLM};
+\node[box, right=5mm of m] (a) {Answer};
+\foreach \x/\y in {q/r, r/c, c/p, p/m, m/a} \draw[arr] (\x) -- (\y);
+\node[title] at ($(q.north west)+(0,0.55)$) {(a) Baseline, Hybrid RAG, BM25 RAG};
+% ---------------- (b) agent
+\begin{scope}[yshift=-2.6cm]
+\node[box, rounded corners=4mm, minimum width=14mm] (start) {START\\[-1pt]{\scriptsize question}};
+\node[llm, right=14mm of start, minimum width=48mm] (agent) {\textbf{agent}: LLM + system prompt\\[-1pt]
+      {\scriptsize tools bound; prompt allows $\le 3$ tool calls}};
+\node[box, rounded corners=4mm, right=22mm of agent, minimum width=14mm] (end) {END\\[-1pt]{\scriptsize answer}};
+\node[box, below=11mm of agent, minimum width=30mm] (tools) {\textbf{tools} (ToolNode)};
+\node[ret, below left=7mm and -12mm of tools] (t1) {\code{search\_legal\_corpus}(query)\\[-1pt]
+      {\scriptsize BM25 top-5 chunks,}\\[-3pt]{\scriptsize each labelled with its document number}};
+\node[ret, below right=7mm and -12mm of tools] (t2) {\code{web\_search}(query)\\[-1pt]
+      {\scriptsize OpenAI web search in a separate call: summary + URLs;}\\[-3pt]
+      {\scriptsize all sites, or official government domains only}};
+\draw[arr] (start) -- (agent);
+\draw[arr] (agent) -- node[lbl, above] {no tool call} (end);
+\draw[arr] ([xshift=-6mm]agent.south) -- node[lbl, left] {tool calls} ([xshift=-6mm]tools.north);
+\draw[arr] ([xshift=6mm]tools.north) -- node[lbl, right] {observations} ([xshift=6mm]agent.south);
+\draw[black!45, dashed] (tools.south) -- (t1.north);
+\draw[black!45, dashed] (tools.south) -- (t2.north);
+\node[title] at ($(start.north west)+(0,0.55)$) {(b) Agent (RAG), Agent (RAG + Web), Agent (RAG + official Web)};
+\end{scope}
+\end{tikzpicture}
+\caption{The systems compared. (a) Retrieve-then-generate with the baseline prompt; only the retriever changes. (b) The
+ReAct loop as a LangGraph \code{StateGraph}: the agent node either calls tools, whose outputs are appended to the
+conversation, or answers. A recursion limit of 16 graph steps bounds the loop. Agent (RAG) has only the corpus tool; the
+two Web variants have both tools.}
+\label{fig:systems}
+\end{figure}
+
+\subsection{Method 1: lexical retrieval with BM25}\label{sec:bm25}
+We index the \emph{same} 176\,506 chunks as the dense index, in the same order, so both retrievers search the same units
+and return the same chunk objects. The difference is the scoring function (\cref{eq:bm25}).
+\begin{itemize}
+  \item \textbf{Tokenisation.} Text is Unicode-normalised (NFC, so that questions and documents encode Vietnamese diacritics
+        identically) and lower-cased. It is then split with the regular expression \verb@\d+(?:/[\w-]+)+|\w+@. This keeps a
+        document number such as \code{50/2024/tt-nhnn} as a single token and splits everything else into syllables and
+        numbers. No word segmentation or stop-word list is used: IDF already down-weights frequent syllables.
+  \item \textbf{Model.} The Lucene variant of BM25 in BM25S \cite{lu2024bm25s} with the standard $k_1=1.5$, $b=0.75$. The
+        vocabulary has 155\,523 terms. Indexing takes under a minute on the CPU and the index is saved to disk.
+  \item \textbf{Query.} Query tokens outside the vocabulary are dropped, and chunks sharing no term with the query are never
+        returned.
+\end{itemize}
+BM25 scores the whole chunk, not just its first 256 tokens, and rewards exact matches of rare terms such as bank names and
+document numbers. This addresses diagnosis items (i) and (ii). The \emph{BM25 RAG} system uses BM25 top-5 with the unchanged baseline
+prompt and LLM.
+
+\subsection{Method 2: hybrid retrieval with reciprocal rank fusion}\label{sec:hybrid}
+The \emph{Hybrid RAG} system takes the top 50 chunks from each retriever and fuses them with RRF (\cref{eq:rrf}), with
+$k=60$ and equal weights $w_\text{dense}=w_\text{BM25}=1$. It keeps the first 5 and uses the baseline prompt. Chunks are
+matched across the two lists by their identifier. Both retrievers are implemented as one LangChain retriever
+(\code{HybridRetriever}) whose weights $(1,0)$ and $(0,1)$ give pure dense and pure BM25 search. As a check, we verified that the
+$(1,0)$ setting returns exactly the baseline's top-5.
+
+\subsection{Method 3: a tool-using agent (LangGraph)}\label{sec:agent}
+Better retrieval cannot help the 79 questions whose answer is not in the corpus. We therefore change how retrieval is
+integrated with generation. The LLM becomes an agent that decides what to search, where, and how often.
+
+\paragraph{Graph.} The agent is a ReAct loop \cite{yao2023} built explicitly as a LangGraph \code{StateGraph} over the
+message history (\cref{fig:systems}b). The \emph{agent} node calls the LLM with the system prompt and the conversation so far,
+with the tools bound. If the reply contains tool calls, the \emph{tools} node executes them and appends their outputs, and control
+returns to the agent. Otherwise the reply is the final answer. The system prompt allows at most three tool calls, and a
+recursion limit of 16 graph steps guarantees termination.
+
+\paragraph{Tools.}
+\begin{itemize}
+  \item \code{search\_legal\_corpus(query)} runs the BM25 retriever of \cref{sec:bm25} and returns the top-5 chunks, each
+        prefixed with ``[$i$] Document number \textit{x}:''. With these labels the agent can cite its sources. The model writes the
+        query itself and often reformulates the question or retries with different keywords.
+  \item \code{web\_search(query)} calls OpenAI's built-in web search tool (Responses API) in a separate model call, with the
+        user location set to Vietnam. That call returns a summary of the relevant regulations with document numbers and
+        articles. The tool returns this summary followed by the list of cited URLs.
+\end{itemize}
+
+\paragraph{System prompt} (full text in \cref{app:prompts}). The prompt instructs the agent to: (1) always search the corpus first;
+(2) use web search only if the retrieved passages do not contain the answer, for example for recent documents or documents
+missing from the collection; (3) rely only on retrieved information and say so if it is insufficient; (4) answer directly
+and completely, citing the legal basis (document number, article, clause), in Vietnamese. Point~(4) replaces the
+baseline's ``answer as concisely as possible''. This prompt change is part of the method, and \cref{sec:length}
+discusses its effect on the metrics.
+
+\paragraph{Variants.}
+\begin{itemize}
+  \item \textbf{Agent (RAG)}: only the corpus tool, which isolates the effect of the agent loop and prompt.
+  \item \textbf{Agent (RAG + Web)}: both tools, with unrestricted web search.
+  \item \textbf{Agent (RAG + official Web)}: both tools, but web search may only use the official government domains
+        \code{vbpl.vn}, \code{moj.gov.vn} (the national legal database of the Ministry of Justice), \code{chinhphu.vn}
+        (Government portal), \code{congbao.chinhphu.vn} (Official Gazette) and \code{sbv.gov.vn} (State Bank), including their
+        subdomains. In particular, this excludes \code{thuvienphapluat.vn}. The variant tests how much of the web gain remains
+        without access to the site the references appear to come from (\cref{sec:leakage}).
+\end{itemize}
+During evaluation, questions are answered eight at a time in parallel threads. Each answer is stored with a trace: the number
+of calls to each tool, the queries, the web domains cited and the latency.
+
+%=====================================================================================
+\section{Results}\label{sec:results}
+%=====================================================================================
+\subsection{Retrieval quality}
+\begin{table}[t]
+\centering
+\caption{Retrieval quality on answerable questions (the cited document is in the corpus). The evaluation set contains 21
+such questions, and the whole RES set 51. No LLM is involved.}
+\label{tab:retrieval}
+\tablefrom{retrieval}
+\end{table}
+
+\Cref{tab:retrieval} confirms the diagnosis. BM25 finds a chunk of the cited document in the top~5 for 86\,\% of the
+answerable evaluation questions, against 19\,\% for the dense baseline. On all 51 answerable RES pairs the figures are 71\,\% and 18\,\%.
+On the evaluation set, BM25 hits where the baseline misses on 14 questions, and the reverse never happens.
+Hybrid fusion helps much less (Hit@5 0.333). With equal weights, the dense list is mostly noise for these
+questions, and RRF gives its top ranks as much credit as BM25's. As a result, chunks that rank high in the dense list displace the correct BM25 chunks from the
+top~5. A larger weight on BM25 would likely fix this. We kept the unweighted form as the standard configuration and
+did not tune it on the test questions.
+
+\subsection{Answer quality: comparison with the baseline}\label{sec:main}
+\begin{table}[t]
+\centering
+\caption{Mean answer metrics on the first 100 RES pairs (higher is better). Stars: paired Wilcoxon signed-rank test against the
+baseline, $^{*}p<0.05$, $^{**}p<0.01$, $^{***}p<0.001$. Best value per metric in bold. All systems use \code{gpt-5.4-mini}.}
+\label{tab:main}
+\small
+\tablefrom{main_results}\\[3pt]
+{\footnotesize \tablefrom{main_gain}}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/results.pdf}
+\caption{Mean answer metrics of the six systems (values in \cref{tab:main}). Note the different scales of the panels.}
+\label{fig:results}
+\end{figure}
+
+\Cref{tab:main,fig:results} give the main result.
+\begin{itemize}
+  \item \textbf{Better retrieval alone does not change the scores significantly.} BM25 RAG improves every metric slightly
+        (Cosine $+0.015$, Jaccard $+0.012$, ROUGE-L $+0.006$), but none of the differences is significant ($p$ between 0.07 and 0.33).
+        Hybrid RAG is indistinguishable from the baseline ($p\ge 0.22$). This follows from \cref{sec:implications}(a): retrieval can
+        only help the 21 answerable questions. Even on these questions the corpus gives the government schedule but not the bank's own
+        (\cref{sec:groups}).
+  \item \textbf{The agents improve every metric significantly} ($p<0.001$ for all three agents on all five metrics). Agent
+        (RAG), which has no web access, raises ROUGE-L by 35\,\% (0.166 $\to$ 0.224). Adding web search gives the best
+        system overall, Agent (RAG + Web): Cosine $+14\,\%$, Jaccard $+63\,\%$, Token Overlap $+153\,\%$, BLEU $+257\,\%$
+        and ROUGE-L $+74\,\%$ over the baseline.
+  \item \textbf{Restricting the web to official sites costs a little.} Agent (RAG + official Web) is second on every metric.
+        \Cref{sec:leakage} quantifies the difference.
+\end{itemize}
+
+\subsection{Answerable vs.\ not-in-corpus questions}\label{sec:groups}
+\begin{table}[t]
+\centering
+\caption{Mean answer metrics by question group. Answerable: the cited document (always Notice 6150/TB-BLĐTBXH) is in the
+corpus. Not in corpus: no corpus document contains the answer. Best value per group in bold.}
+\label{tab:groups}
+\small
+\tablefrom{groups}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/groups.pdf}
+\caption{ROUGE-L and Jaccard by question group. Web search helps mainly the questions whose source is not in the corpus.}
+\label{fig:groups}
+\end{figure}
+
+\Cref{tab:groups,fig:groups} split the results by group.
+\begin{itemize}
+  \item \textbf{Answerable (21).} BM25 RAG finds Notice 6150 far more often, and its answers become more specific. The
+        2025 Tet dates (25/01/2025) appear in 9 of its 21 answers and in none of the baseline's. The metric gains, however, stay small
+        (ROUGE-L $0.155\to0.165$). The questions ask about a particular bank and the notice does not name banks, so the
+        model often hedges (``the bank is not mentioned specifically; if it follows the civil-service schedule\ldots''). These hedges
+        also trigger our ``no information'' detector, which fires on 81\,\% of BM25 RAG answers in this group.
+        The agents do best here (ROUGE-L 0.22--0.25), and the corpus-only agent is best on four of the five metrics. Web search adds
+        nothing in this group.
+  \item \textbf{Not in corpus (79).} Without the web, Agent (RAG) still beats the baseline (ROUGE-L $0.169\to0.218$),
+        mainly through longer answers (\cref{sec:length}). Web search gives the largest gain of the study: ROUGE-L
+        $0.218\to0.305$ and Jaccard $0.293\to0.381$ over the corpus-only agent. The agent's answer length barely changes
+        (\cref{tab:behaviour}), so this gain comes from content.
+\end{itemize}
+
+\subsection{How the systems behave}
+\begin{table}[t]
+\centering
+\caption{Answer characteristics and agent behaviour (means over the 100 questions). ``No info'': answer contains a phrase
+stating that the information is missing or insufficient (regular expression over Vietnamese phrases such as ``not enough
+information'', ``not found''). Tool calls: corpus + web calls per question. Web used: share of questions with at least one
+web call. Cites TVPL: share of questions whose web results cite \code{thuvienphapluat.vn}. Latency: wall-clock seconds per
+question, with eight questions in parallel.}
+\label{tab:behaviour}
+\small
+\setlength{\tabcolsep}{4.5pt}
+\tablefrom{behaviour}
+\end{table}
+
+\Cref{tab:behaviour} explains much of \cref{tab:main}.
+\begin{itemize}
+  \item \textbf{Answer length.} The agent prompt asks for complete answers with the legal basis. The agents' answers are
+        2.7 times longer than the baseline's (about 1\,280 vs.\ 479 characters), close to the length of the references (1\,506).
+  \item \textbf{Fewer refusals.} The share of ``no information'' answers falls from 60\,\% (baseline) to 27\,\% (Agent RAG),
+        15\,\% (RAG + Web) and 10\,\% (official Web). For Agent (RAG), part of this drop is not an improvement. Without the
+        ``concise'' instruction, the model sometimes stretches loosely related passages into an answer (Example~1 in
+        \cref{sec:demo}).
+  \item \textbf{Tool use.} The agents make 2.1--2.5 tool calls per question. The web variants search the web for 61--65\,\%
+        of questions. The unrestricted agent does so for 62\,\% of the answerable questions and 61\,\% of the others, so it
+        does not reliably recognise when the corpus result already contains the answer.
+  \item \textbf{Where the web answers come from.} With unrestricted search, the web results cite \code{thuvienphapluat.vn}
+        in 49\,\% of the questions. It is by far the most cited domain, followed by \code{vbpl.moj.gov.vn} and
+        \code{vanban.chinhphu.vn}. In Example~1 the agent even appended ``thuvienphapluat.vn'' to its own search query. With the domain
+        filter, the sources are \code{congbao.chinhphu.vn}, \code{vbpl.moj.gov.vn} and other \code{chinhphu.vn} sites.
+  \item \textbf{Cost.} The agents are slower: 4.6\,s per question for the corpus-only agent, 11--15\,s with web search,
+        against a single LLM call for the baseline.
+\end{itemize}
+
+\subsection{Sensitivity of the metrics to answer length}\label{sec:length}
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.62\linewidth]{figures/length.pdf}
+\caption{Mean score by answer length, pooled over the 600 answers of the six systems. $\rho$: Spearman correlation between
+answer length (syllables) and the metric. The reference answers have 321 syllables on average.}
+\label{fig:length}
+\end{figure}
+
+The agents change two things at once: what the model knows (retrieval) and how much it writes (prompt). \Cref{fig:length}
+pools the 600 answers of all systems. Token Overlap ($\rho=0.76$) and BLEU ($\rho=0.72$) rise steeply with answer length,
+and Jaccard ($\rho=0.56$), ROUGE-L ($\rho=0.45$) and Cosine ($\rho=0.44$) less so. The reason is the metric definitions. Token
+Overlap is a recall measure, so a longer answer can only match more reference tokens. BLEU's brevity penalty punishes answers
+shorter than the 321-syllable references: the mean penalty is 0.21 for the baseline and 0.69 for Agent (RAG + Web).
+ROUGE-L, being an F-measure, rises up to about 150--200 syllables and then flattens. Its gains are therefore the most
+informative about content.
+
+Consequently, the very large BLEU and Token Overlap gains of the agents (+257\,\% and +153\,\%) are \emph{mostly a
+length effect} and should not be read as a 3.5-fold improvement in quality. Three observations show that the improvement
+is not only length:
+\begin{itemize}
+  \item ROUGE-L and Cosine, the least length-driven metrics, still improve significantly.
+  \item Within the agents, answer length is almost constant (1\,276--1\,302 characters), yet adding the web raises ROUGE-L on
+        not-in-corpus questions from 0.218 to 0.305.
+  \item The demonstrations in \cref{sec:demo} show qualitatively better answers.
+\end{itemize}
+A cleaner separation would run the BM25 RAG pipeline with the agent's prompt. We list this ablation as future work.
+
+\subsection{Leakage control: official sources only}\label{sec:leakage}
+\begin{table}[t]
+\centering
+\caption{How much of the web-search gain remains when the web is restricted to official government domains. Gain kept
+$=$ (official Web $-$ RAG) / (all sites $-$ RAG). $p$: paired Wilcoxon tests of the official-Web agent against the
+corpus-only agent and against the unrestricted-web agent.}
+\label{tab:leakage}
+\small
+\setlength{\tabcolsep}{4pt}
+\tablefrom{leakage}
+\end{table}
+
+The references appear to come from \code{thuvienphapluat.vn}, which unrestricted web search uses for half of the questions.
+Part of the web gain could therefore be copying of the reference text rather than better legal knowledge. \Cref{tab:leakage}
+compares the official-domain agent with the other two.
+\begin{itemize}
+  \item Restricted to official sources, the agent keeps \textbf{50--81\,\%} of the web gain, depending on the metric.
+  \item Its improvement over the corpus-only agent is significant on four metrics (Jaccard, Token Overlap, BLEU, ROUGE-L,
+        $p\le0.047$), but not on Cosine ($p=0.11$).
+  \item The loss with respect to unrestricted search is significant only for Cosine and Jaccard ($p=0.043$ and $0.015$).
+\end{itemize}
+We conclude that most of the benefit of web search comes from reaching the right legal documents, and that the official
+sources are sufficient for this. A smaller part (roughly 20--50\,\%) may come from finding text worded like the
+references. For a deployed legal assistant, the official-source variant is preferable anyway, because it cites primary sources.
+
+%=====================================================================================
+\section{Demonstration}\label{sec:demo}
+%=====================================================================================
+We show two questions from the evaluation set, one from each group. The questions and answers are in Vietnamese. They
+are translated and slightly abridged by the author; the full texts are in the results CSV files and can be reproduced with
+\code{demo.py} (\cref{sec:repro}). Scores are per-question ROUGE-L.
+
+\begin{transcript}{Example 1: RES question 0 (not in corpus; the reference cites Circular 50/2024/TT-NHNN)}
+\textbf{Question.} What kind of authentication is Soft OTP, what types are there, and what specific requirements must
+Soft OTP software meet under the regulations?
+
+\textbf{Reference (abridged).} Under point~d, clause~3, Article~11 of Circular 50/2024/TT-NHNN, Soft OTP is confirmation
+by an OTP generated by software installed on the customer's mobile device; the software may be standalone or integrated
+into the Mobile Banking application. There are two types: \emph{basic} (a time-based random OTP synchronised with the Online
+Banking system) and \emph{advanced} (the OTP is combined with a code of each transaction) \ldots
+
+\smallskip\hrule\smallskip
+\textbf{Baseline} (0.09). ``The context does not contain enough information to determine what Soft OTP is, its types, or
+the requirements for the software. The context is mainly about managing civil servants, equipment inspection procedures
+and information-security skills.''\\
+\textbf{BM25 RAG} (0.07). The same refusal: no retrieved chunk mentions Soft OTP.\\
+\textbf{Agent (RAG)} (0.16). Two corpus searches find only a trade-union guideline (41/HD-TLĐ) that mentions ``login with OTP
+verification''. The agent then infers that ``Soft OTP can be understood as an OTP generated by software''. This is an
+over-reach: the prompt asks it to say when the information is insufficient.\\
+\textbf{Agent (RAG + Web)} (0.60). After two unsuccessful corpus searches it calls \code{web\_search} with the query
+``\ldots{} Circular of the State Bank thuvienphapluat.vn''. It answers: ``Under clause~3, Article~11 of Circular
+50/2024/TT-NHNN, Soft OTP is confirmation by an OTP generated by software installed on the customer's mobile device; the
+software may be standalone or integrated into the Mobile Banking app. Soft OTP has two types: (a) basic: the OTP is generated
+randomly over time and synchronised with \ldots; (b) advanced: \ldots'', followed by the requirements for the software.\\
+\textbf{Agent (RAG + official Web)} (0.24). Its sources are \code{congbaocdn.chinhphu.vn} and \code{datafiles.chinhphu.vn}. It identifies the
+same circular (``Circular 50/2024/TT-NHNN of 31/10/2024 of the Governor of the State Bank'') and the same two types, but
+phrases them differently from the reference, so its lexical scores are lower.
+\end{transcript}
+
+\begin{transcript}{Example 2: RES question 34 (answerable; the reference cites Notice 6150/TB-BLĐTBXH)}
+\textbf{Question.} On which days will HDBank close for the 2025 Lunar New Year (Tet) according to the official
+announcement?
+
+\textbf{Reference (abridged).} Under Notice 6150/TB-BLĐTBXH, civil servants are off from 25/01/2025 to Sunday
+02/02/2025; other employers choose one of three five-day options \ldots{} HDBank branches close from Saturday 25/01/2025
+to Sunday 02/02/2025; ATMs and online banking keep working 24/7.
+
+\smallskip\hrule\smallskip
+\textbf{Baseline} (0.09). The dense top-5 contains the holiday notices for 2021, 2023 and 2024 (e.g.\ 5015/TB-LĐTBXH)
+but not Notice 6150. The answer says ``HDBank is off for 5 consecutive days; however, the context does not state which dates''.\\
+\textbf{BM25 RAG} (0.20). Notice 6150/TB-BLĐTBXH is retrieved. ``HDBank is not mentioned specifically. If it follows
+the schedule for civil servants, the holiday is from Saturday 25/01/2025 to Sunday 02/02/2025 (the 26th of the last lunar
+month to the 5th of the first).''\\
+\textbf{Agent (RAG)} (0.21). One corpus search. It gives the same dates, citing ``Notice No.\ 6150/TB-BLĐTBXH of 03/12/2024 of the Ministry of Labour,
+Invalids and Social Affairs'' and the Hanoi notice 1202/TB-UBND, and adds that no HDBank-specific notice was found.
+It nevertheless opens with ``according to HDBank's official notice'', a claim its sources do not support.
+\end{transcript}
+
+These examples illustrate the quantitative findings. Lexical retrieval fixes a retrieval failure (Example~2).
+Only web search can answer questions outside the corpus (Example~1). Official sources give a correct answer that the lexical
+metrics under-reward. The corpus-only agent sometimes over-interprets weak evidence. A short command-line session is shown below:
+\begin{lstlisting}[language=bash]
+$ uv run python demo.py --example 34 --system baseline bm25
+Reference document: 6150/TB-BLĐTBXH
+...
+============================== bm25
+<answer>
+------------------------------
+retrieved from: 1202_TB-UBND.txt, 6150_TB-BLĐTBXH.txt, 410_TB-BLĐTBXH.txt
+\end{lstlisting}
+
+%=====================================================================================
+\section{Discussion and limitations}\label{sec:discussion}
+%=====================================================================================
+\paragraph{What improved, and why.} The baseline's main weakness is not the LLM but the match between questions, corpus and retriever.
+For the minority of questions the corpus can answer, replacing the dense retriever by BM25 is a large, cheap and
+deterministic gain in retrieval (Hit@5 $0.19\to0.86$). On this evaluation set, however, it barely moves the answer metrics.
+For the majority of questions the corpus cannot answer, only external knowledge helps, and an agent that falls back to web
+search gives the largest gains.
+
+\paragraph{Limitations.}
+\begin{itemize}
+  \item \textbf{Small and homogeneous answerable set.} The evaluation set has 21 answerable questions, all citing one
+        notice. Conclusions about retrieval on this set are fragile, which is why we also report Hit@5 on all 51 answerable
+        pairs. A diverse test set generated from the corpus itself would measure retrieval much better. Its generator
+        (\code{src/rag\_assignment/testset.py}: sampling across document types, one question per chunk) is implemented but
+        not yet evaluated.
+  \item \textbf{Prompt confound.} The agents use a different prompt from the baseline, and the metrics are length-sensitive
+        (\cref{sec:length}). The ablation BM25 RAG + agent prompt is needed to attribute the gain precisely.
+  \item \textbf{Lexical metrics and a single reference.} A correct answer worded differently from the reference scores low
+        (Example~1, official Web), and an answer padded with relevant boilerplate scores high. An LLM-as-judge or a human
+        evaluation of correctness and citation accuracy would complement them.
+  \item \textbf{Web search is not reproducible.} Web results change over time, and the web-search tool and the LLM are external
+        services. Even at temperature 0, re-running a question can change the wording of the answer. We therefore saved every
+        answer, its trace and its scores.
+  \item \textbf{Document numbers as identity.} Answerability and retrieval hits rely on document numbers, which are shared
+        by some files (\cref{sec:data}).
+  \item \textbf{LLM.} All systems use a hosted model (\code{gpt-5.4-mini}) instead of the small open model of the original
+        baseline. The comparison between systems is controlled, but absolute scores depend on the model.
+\end{itemize}
+
+\paragraph{Future work.}
+\begin{itemize}
+  \item Weighted RRF favouring BM25, and cross-encoder re-ranking of a larger candidate set.
+  \item A retriever whose embedding sees the whole chunk, e.g.\ late chunking \cite{gunther2024} with the 8\,192-token
+        BGE-M3 model \cite{chen2024bgem3}. It is implemented in \code{notebooks/LateChunking.ipynb} but not yet evaluated.
+  \item Evaluation on the diverse synthetic test set.
+  \item Above all, adding the missing banking regulations to the corpus, which would make most questions answerable without the web.
+\end{itemize}
+
+%=====================================================================================
+\section{Reproducibility}\label{sec:repro}
+%=====================================================================================
+The project is a \code{uv} project. Every number in this report can be regenerated with the commands below.
+\begin{lstlisting}[language=bash]
+# 1. Environment (Python 3.12, PyTorch with CUDA 12.8) and API key
+uv sync
+cp .env.example .env      # then set OPENAI_API_KEY=... in .env
+# optional overrides in .env, e.g. LLM_MODEL=gpt-5.4-mini, EMBEDDING_DEVICE=cpu
+
+# 2. Notebooks, in this order (Jupyter / VS Code, kernel .venv/bin/python)
+notebooks/EDA_topic.ipynb     # data exploration, topic analysis
+notebooks/Baseline.ipynb      # FAISS index (once, ~1 h on GPU); baseline
+notebooks/HybridSearch.ipynb  # BM25 index (<1 min); Hit@5, MRR@5; Hybrid, BM25 RAG
+notebooks/Agent.ipynb         # the three agents (uses both indexes)
+
+# 3. Tables and figures of this report, then the PDF
+uv run python report/make_assets.py
+cd report && latexmk -pdf main.tex
+
+# 4. Demo: any question, or question N of RES with its reference answer
+uv run python demo.py "<a question in Vietnamese>" --system agent-web
+uv run python demo.py --example 0 --system all
+\end{lstlisting}
+The data are expected at \code{Dataset/export\_1/} and \code{RES.xlsx}; the paths can be changed in \code{.env}. Indexes and
+results are written to \code{artifacts/}. Each notebook loads saved results instead of calling the LLM again, unless
+\code{RERUN\_EVAL = True}. The API key is read only from \code{.env}, which must not be committed.
+
+%=====================================================================================
+\section{Conclusion}\label{sec:conclusion}
+%=====================================================================================
+Exploring the data before optimising the system turned out to be the most important step. It showed that only about a fifth of
+the evaluation questions can be answered from the corpus. Within that fifth, lexical retrieval with BM25 is far better
+than the baseline's truncated dense embeddings (Hit@5 0.86 vs.\ 0.19), while unweighted hybrid fusion is not.
+Integrating retrieval into a LangGraph agent that can also search the web gives significant improvements on all five
+assignment metrics: the best system raises ROUGE-L by 74\,\% and Cosine similarity by 14\,\% over the baseline. Most of
+the web gain remains when the agent is restricted to official government sources. We also showed that BLEU and Token
+Overlap mostly measure answer length on this dataset, so ROUGE-L and Cosine are the more trustworthy indicators of the
+improvement.
+
+%=====================================================================================
+\begin{thebibliography}{99}\small
+\bibitem{chen2024bgem3} J.~Chen, S.~Xiao, P.~Zhang, K.~Luo, D.~Lian, Z.~Liu. M3-Embedding: Multi-linguality, multi-functionality,
+  multi-granularity text embeddings through self-knowledge distillation. \emph{Findings of ACL}, 2024.
+\bibitem{cormack2009} G.~V.~Cormack, C.~L.~A.~Clarke, S.~B\"uttcher. Reciprocal rank fusion outperforms Condorcet and
+  individual rank learning methods. \emph{SIGIR}, 2009, pp.~758--759.
+\bibitem{gao2023survey} Y.~Gao, Y.~Xiong, X.~Gao, K.~Jia, J.~Pan, Y.~Bi, Y.~Dai, J.~Sun, M.~Wang, H.~Wang. Retrieval-augmented
+  generation for large language models: A survey. arXiv:2312.10997, 2023.
+\bibitem{gunther2024} M.~G\"unther, I.~Mohr, D.~J.~Williams, B.~Wang, H.~Xiao. Late chunking: Contextual chunk embeddings
+  using long-context embedding models. arXiv:2409.04701, 2024.
+\bibitem{johnson2019} J.~Johnson, M.~Douze, H.~J\'egou. Billion-scale similarity search with GPUs. \emph{IEEE Transactions on
+  Big Data} 7(3):535--547, 2021.
+\bibitem{karpukhin2020} V.~Karpukhin, B.~O\u{g}uz, S.~Min, P.~Lewis, L.~Wu, S.~Edunov, D.~Chen, W.~Yih. Dense passage retrieval
+  for open-domain question answering. \emph{EMNLP}, 2020, pp.~6769--6781.
+\bibitem{langgraph} LangChain. LangGraph: building stateful, multi-actor applications with LLMs.
+  \url{https://github.com/langchain-ai/langgraph}, 2024.
+\bibitem{lewis2020} P.~Lewis, E.~Perez, A.~Piktus, F.~Petroni, V.~Karpukhin, N.~Goyal, H.~K\"uttler, M.~Lewis, W.~Yih,
+  T.~Rockt\"aschel, S.~Riedel, D.~Kiela. Retrieval-augmented generation for knowledge-intensive NLP tasks.
+  \emph{NeurIPS}, 2020.
+\bibitem{lin2004} C.-Y.~Lin. ROUGE: A package for automatic evaluation of summaries. \emph{Text Summarization Branches Out},
+  ACL, 2004, pp.~74--81.
+\bibitem{lu2024bm25s} X.~H.~L\`u. BM25S: Orders of magnitude faster lexical search via eager sparse scoring.
+  arXiv:2407.03618, 2024.
+\bibitem{manning2008} C.~D.~Manning, P.~Raghavan, H.~Sch\"utze. \emph{Introduction to Information Retrieval}. Cambridge
+  University Press, 2008.
+\bibitem{nakano2021} R.~Nakano, J.~Hilton, S.~Balaji, J.~Wu, L.~Ouyang, C.~Kim, C.~Hesse, S.~Jain, V.~Kosaraju, W.~Saunders,
+  et al. WebGPT: Browser-assisted question-answering with human feedback. arXiv:2112.09332, 2021.
+\bibitem{nguyen2020phobert} D.~Q.~Nguyen, A.~T.~Nguyen. PhoBERT: Pre-trained language models for Vietnamese.
+  \emph{Findings of EMNLP}, 2020, pp.~1037--1042.
+\bibitem{papineni2002} K.~Papineni, S.~Roukos, T.~Ward, W.-J.~Zhu. BLEU: a method for automatic evaluation of machine
+  translation. \emph{ACL}, 2002, pp.~311--318.
+\bibitem{quan2025assignment} T.~Quan. Retrieval Augmented Generation Assignment: Building a Simple Law Chatbot. Course
+  assignment, version 1.0, HCMUT, November 2025.
+\bibitem{reimers2019} N.~Reimers, I.~Gurevych. Sentence-BERT: Sentence embeddings using Siamese BERT-networks.
+  \emph{EMNLP-IJCNLP}, 2019, pp.~3982--3992.
+\bibitem{robertson2009} S.~Robertson, H.~Zaragoza. The probabilistic relevance framework: BM25 and beyond.
+  \emph{Foundations and Trends in Information Retrieval} 3(4):333--389, 2009.
+\bibitem{sainz2023} O.~Sainz, J.~A.~Campos, I.~Garc\'ia-Ferrero, J.~Etxaniz, O.~Lopez de Lacalle, E.~Agirre. NLP evaluation
+  in trouble: On the need to measure LLM data contamination for each benchmark. \emph{Findings of EMNLP}, 2023.
+\bibitem{schick2023} T.~Schick, J.~Dwivedi-Yu, R.~Dess\`i, R.~Raileanu, M.~Lomeli, L.~Zettlemoyer, N.~Cancedda, T.~Scialom.
+  Toolformer: Language models can teach themselves to use tools. \emph{NeurIPS}, 2023.
+\bibitem{thakur2021beir} N.~Thakur, N.~Reimers, A.~R\"uckl\'e, A.~Srivastava, I.~Gurevych. BEIR: A heterogeneous benchmark
+  for zero-shot evaluation of information retrieval models. \emph{NeurIPS Datasets and Benchmarks}, 2021.
+\bibitem{wilcoxon1945} F.~Wilcoxon. Individual comparisons by ranking methods. \emph{Biometrics Bulletin} 1(6):80--83, 1945.
+\bibitem{yao2023} S.~Yao, J.~Zhao, D.~Yu, N.~Du, I.~Shafran, K.~Narasimhan, Y.~Cao. ReAct: Synergizing reasoning and acting
+  in language models. \emph{ICLR}, 2023.
+\end{thebibliography}
+
+\appendix
+%=====================================================================================
+\section{Prompts}\label{app:prompts}
+%=====================================================================================
+All prompts are in Vietnamese in the code; English translations are given here.
+
+\paragraph{Baseline prompt} (baseline, Hybrid RAG and BM25 RAG; unchanged from the assignment notebook).
+\begin{lstlisting}
+You are a smart assistant. Answer the question based on the following context.
+If there is not enough information, say so clearly; do not make anything up.
+
+Context:
+{the 5 retrieved chunks, joined by newlines}
+
+Question: {question}
+Answer as concisely and accurately as possible:
+\end{lstlisting}
+
+\paragraph{Agent system prompt} (\code{system\_prompt(with\_web=True)} in \code{src/rag\_assignment/agent.py}; the
+corpus-only agent omits the \code{web\_search} line and step~2).
+\begin{lstlisting}
+You are a Vietnamese legal question-answering assistant. You have the tools:
+- search_legal_corpus: look up the indexed collection of legal documents
+  (about 16,000 documents).
+- web_search: search the Internet.
+
+Procedure:
+1. Always search the document collection first.
+2. If the retrieved passages do not contain the information needed to answer (e.g. the
+   question is about a new document or a document not in the collection), use web_search.
+You may search again with other keywords, but make no more than 3 tool calls in total.
+
+When answering:
+- Rely only on the information found; do not make anything up. If the information is
+  still insufficient, say so clearly.
+- Answer directly and completely, citing the legal basis (document number, article,
+  clause).
+- Write in Vietnamese.
+\end{lstlisting}
+
+\paragraph{Tool descriptions} (shown to the agent; written in English in the code).
+\begin{lstlisting}
+search_legal_corpus: Search the indexed collection of about 16,000 Vietnamese legal
+  documents (laws, decrees, circulars, decisions, ...). Returns the 5 most relevant
+  passages with their document numbers. Write the query in Vietnamese with the key
+  legal terms of the question.
+web_search: Search the web for Vietnamese legal information that the local collection
+  does not have, e.g. recent documents (2024-2025) or documents missing from the
+  collection. Returns a summary of what was found, with document numbers, articles and
+  source URLs.
+\end{lstlisting}
+
+\paragraph{Instruction of the web-search call} (sent with the agent's query to the model that runs OpenAI's web search).
+\begin{lstlisting}
+Search the web for the relevant Vietnamese legal regulations and summarise them fully
+and accurately, stating the document numbers and articles: {query}
+\end{lstlisting}
+
+%=====================================================================================
+\section{Project structure}\label{app:structure}
+%=====================================================================================
+\begin{lstlisting}
+Dataset/export_1/          16,440 legal documents (.txt)
+RES.xlsx                   2,745 question-answer pairs
+demo.py                    command-line demo of all systems
+notebooks/
+  EDA_topic.ipynb          data exploration, topic analysis
+  Baseline.ipynb           baseline (FAISS + vietnamese-sbert), LLM = gpt-5.4-mini
+  HybridSearch.ipynb       BM25 and BM25 + dense (RRF) vs. the baseline
+  Agent.ipynb              LangGraph agents (corpus + web search) vs. the baseline
+  LateChunking.ipynb       late chunking with BGE-M3 (future work, not evaluated)
+src/rag_assignment/
+  config.py                settings (pydantic-settings, read from .env)
+  llm.py                   get_llm() -> ChatOpenAI
+  embeddings.py            get_embeddings() -> HuggingFaceEmbeddings
+  data.py                  loading documents and RES, chunking, document-number matching
+  metrics.py               the five assignment metrics + evaluate()
+  retrieval.py             answerability and Hit@k
+  hybrid.py                BM25Index (bm25s), reciprocal rank fusion, HybridRetriever
+  agent.py                 tools, system prompt, LangGraph ReAct graph, run_agent()
+  compare.py               paired comparison with the baseline (Wilcoxon), metrics by group
+  testset.py               diverse synthetic test set from the corpus (future work)
+report/
+  make_assets.py           regenerates every table and figure of this report
+  main.tex                 this report
+artifacts/                 FAISS and BM25 indexes, evaluation results (generated)
+\end{lstlisting}
+
+\end{document}
