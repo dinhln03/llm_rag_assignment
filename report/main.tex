@@ -3,6 +3,7 @@
 \newcommand{\studentname}{Luong Nguyen Dinh}
 \newcommand{\studentid}{2570763}
 \newcommand{\instructor}{Assoc.\ Prof.\ Quan Thanh Tho}
+\newcommand{\repolink}{\url{https://github.com/dinhln03/llm_rag_assignment}}
 % ===================================================================================
 \usepackage[T1]{fontenc}
 \usepackage[utf8]{inputenc}
@@ -25,6 +26,7 @@
 \usepackage{tikz}
 \usetikzlibrary{positioning,arrows.meta,calc,fit}
 \usepackage{fancyhdr}
+\usepackage{needspace}
 \pagestyle{fancy}
 \fancyhf{}
 \lhead{\small Large Language Models -- RAG Assignment}
@@ -69,7 +71,8 @@ and a tool-using LangGraph agent with corpus and web search)\par}
 \begin{tabular}{rl}
 Instructor: & \instructor\\[4pt]
 Student: & \studentname\\[4pt]
-Student ID: & \studentid\\
+Student ID: & \studentid\\[4pt]
+Source code: & \repolink\\
 \end{tabular}
 \vfill
 {\large December 2026\par}
@@ -97,7 +100,8 @@ five metrics significantly ($p<0.001$, paired Wilcoxon test). The best agent (RA
 and Cosine similarity from 0.592 to 0.678. Restricting web search to official government sites keeps 50--81\,\% of the
 web gain, which bounds the effect of possible answer leakage from the site the references appear to come from. We
 also show that the token-level metrics depend strongly on answer length (Spearman $\rho$ up to 0.76), and we discuss what
-this implies for interpreting the gains. All code, results and the scripts that regenerate every table and figure are provided.
+this implies for interpreting the gains. The source code, the dataset and a manual for reproducing every result are
+available at \repolink.
 \end{abstract}
 
 \tableofcontents
@@ -126,7 +130,8 @@ Before optimising either point, we asked a simpler question: \emph{can the corpu
   \item improve the retriever (BM25, hybrid fusion) and the integration of retrieval with generation (a tool-using agent
         with corpus and web search), and measure each change against the baseline with paired statistical tests
         (\cref{sec:method,sec:results});
-  \item demonstrate the systems on example questions and provide reproducible instructions (\cref{sec:demo,sec:repro}).
+  \item demonstrate the systems on example questions, and publish the source code, the dataset and a user manual so that
+        readers can reproduce the work (\cref{sec:demo,sec:repro}).
 \end{enumerate}
 
 \paragraph{Contributions.}
@@ -189,8 +194,7 @@ we control for explicitly in \cref{sec:leakage}.
 \section{Data exploration}\label{sec:data}
 %=====================================================================================
 The assignment provides two datasets: a corpus of legal documents (\code{Dataset/export\_1/}, one \code{.txt} file per
-document) and the RES question--answer set (\code{RES.xlsx}). All statistics below are computed by
-\code{report/make\_assets.py}. The topic analysis follows \code{notebooks/EDA\_topic.ipynb}.
+document) and the RES question--answer set (\code{RES.xlsx}). The topic analysis follows \code{notebooks/EDA\_topic.ipynb}.
 
 \subsection{The legal corpus}
 \begin{table}[t]
@@ -761,32 +765,145 @@ search gives the largest gains.
 \end{itemize}
 
 %=====================================================================================
-\section{Reproducibility}\label{sec:repro}
+\section{Source code, dataset and user manual}\label{sec:repro}
 %=====================================================================================
-The project is a \code{uv} project. Every number in this report can be regenerated with the commands below.
+Everything needed to reproduce this work is in a public GitHub repository:
+\begin{center}
+\repolink
+\end{center}
+It contains the source code, the dataset, the notebooks saved with their outputs, and this report. This section describes the source code (\cref{sec:code}) and the dataset
+(\cref{sec:dataset}), and gives a user manual for installing the project and rerunning the experiments and the demo
+(\cref{sec:manual}).
+
+\subsection{Source code}\label{sec:code}
+The code is a small Python package, \code{src/rag\_assignment}, plus the notebooks and the demo script that use it. Each
+system is defined once, in the package, and the notebooks and the demo import it. \Cref{tab:code} shows which
+code implements each part of the report. The full layout of the repository is listed in \cref{app:structure}. All
+dependencies are declared in \code{pyproject.toml} and pinned to exact versions in \code{uv.lock}
+(main versions in \cref{sec:setup}). The code and its comments are in English. The notebooks' explanations and the
+\code{README.md} are in Vietnamese, so this section is the English manual.
+
+\begin{table}[h]
+\centering\small
+\caption{Where each part of the work is implemented. Modules are in \code{src/rag\_assignment/}.}\label{tab:code}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{4.3cm}>{\raggedright\arraybackslash}X@{}}
+\toprule
+Part of the report & Implementation \\
+\midrule
+Data exploration (\cref{sec:data}) & \code{notebooks/EDA\_topic.ipynb}; \code{data.py} (loading, chunking, matching of
+                                      document numbers) \\
+Baseline (\cref{sec:setup}) & \code{notebooks/Baseline.ipynb}; \code{embeddings.py}, \code{llm.py} \\
+Hit@5, MRR@5, answerability & \code{retrieval.py} (\code{answerable\_mask}, \code{retrieval\_hits});
+                              \code{compare.py} (\code{hit\_summary}) \\
+BM25 and hybrid RRF (\cref{sec:bm25,sec:hybrid}) & \code{hybrid.py} (\code{BM25Index}, \code{reciprocal\_rank\_fusion},
+                              \code{HybridRetriever}); \code{notebooks/HybridSearch.ipynb} \\
+Agents (\cref{sec:agent}) & \code{agent.py} (\code{make\_corpus\_tool}, \code{make\_web\_search\_tool},
+                            \code{system\_prompt}, \code{build\_agent}, \code{run\_agent}); \code{notebooks/Agent.ipynb} \\
+Metrics and statistics & \code{metrics.py} (the five metrics, \code{evaluate}); \code{compare.py} (Wilcoxon test,
+                         metrics by group) \\
+Settings & \code{config.py} (every setting can be overridden in \code{.env}) \\
+Demonstration (\cref{sec:demo}) & \code{demo.py} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Dataset}\label{sec:dataset}
+Both datasets are the ones distributed with the assignment \cite{quan2025assignment}. They are included unchanged in the
+repository, so nothing has to be downloaded separately. \Cref{sec:data} analyses them in detail.
+\begin{itemize}
+  \item \textbf{Legal corpus}, \code{Dataset/export\_1/}: 16\,440 UTF-8 plain-text files (442\,MB), one Vietnamese
+        legal document per file. A file is named after the document number, with \code{/} replaced by \code{\_}; for
+        example, Notice 6150/TB-BLĐTBXH is stored in \code{6150\_TB-BLĐTBXH.txt}.
+  \item \textbf{RES question--answer set}, \code{RES.xlsx}: 2\,745 rows. We use three columns: the question, the reference
+        answer, and the numbers of the documents that the answer cites. The evaluation uses the first 100 rows in file
+        order (\cref{sec:protocol}), read by \code{load\_qa(100)} in \code{data.py}.
+\end{itemize}
+The indexes and evaluation results are generated by the notebooks under \code{artifacts/} (\cref{tab:artifacts}). They are not
+in the repository because of their size (1.2\,GB in total), so a fresh clone recreates them.
+
+\begin{table}[h]
+\centering\small
+\caption{Generated data under \code{artifacts/}. \code{<system>} is \code{baseline}, \code{hybrid\_bm25\_sbert},
+\code{bm25}, \code{agent\_rag}, \code{agent\_rag\_web} or \code{agent\_rag\_web\_official}.}\label{tab:artifacts}
+\begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}Xrl@{}}
+\toprule
+Path & Content & Size & Created by \\
+\midrule
+\code{vectorstores/faiss\_baseline/} & FAISS index of the 176\,506 baseline chunks & 955\,MB & \code{Baseline.ipynb} \\
+\code{bm25/faiss\_baseline\_chunks/} & BM25 index of the same chunks & 218\,MB & \code{HybridSearch.ipynb} \\
+\code{results/<system>\_gpt-5.4-mini.csv} & 100 rows per system: question, reference answer, response and the five
+  metric scores; for the agents also the tool calls, web domains and latency & 2\,MB & all three notebooks \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{User manual}\label{sec:manual}
+\paragraph{Requirements.}
+\begin{itemize}
+  \item A Linux machine (the project was tested on Ubuntu, x86-64) with \code{git} and \code{uv}. \code{uv} installs
+        Python 3.12 by itself.
+  \item An OpenAI API key. Every LLM call and every web search goes through the OpenAI API and is billed to this key.
+  \item About 10\,GB of free disk space: 7.3\,GB for the Python environment (PyTorch with CUDA), 0.4\,GB for the data and 1.2\,GB for
+        the generated indexes.
+  \item Optionally, an NVIDIA GPU. It is used only to embed the corpus, which took about one hour on our 4\,GB laptop GPU. Without a GPU
+        the code falls back to the CPU automatically, and this step is much slower.
+\end{itemize}
+
+\Needspace{9\baselineskip}
+\paragraph{Step 1: installation.} Clone the repository, create the environment and set the API key:
 \begin{lstlisting}[language=bash]
-# 1. Environment (Python 3.12, PyTorch with CUDA 12.8) and API key
-uv sync
-cp .env.example .env      # then set OPENAI_API_KEY=... in .env
-# optional overrides in .env, e.g. LLM_MODEL=gpt-5.4-mini, EMBEDDING_DEVICE=cpu
-
-# 2. Notebooks, in this order (Jupyter / VS Code, kernel .venv/bin/python)
-notebooks/EDA_topic.ipynb     # data exploration, topic analysis
-notebooks/Baseline.ipynb      # FAISS index (once, ~1 h on GPU); baseline
-notebooks/HybridSearch.ipynb  # BM25 index (<1 min); Hit@5, MRR@5; Hybrid, BM25 RAG
-notebooks/Agent.ipynb         # the three agents (uses both indexes)
-
-# 3. Tables and figures of this report, then the PDF
-uv run python report/make_assets.py
-cd report && latexmk -pdf main.tex
-
-# 4. Demo: any question, or question N of RES with its reference answer
-uv run python demo.py "<a question in Vietnamese>" --system agent-web
-uv run python demo.py --example 0 --system all
+git clone https://github.com/dinhln03/llm_rag_assignment.git   # includes the 442 MB corpus
+cd llm_rag_assignment
+uv sync                  # creates .venv with Python 3.12 and the pinned dependencies
+cp .env.example .env     # then write the key in .env:  OPENAI_API_KEY=sk-...
 \end{lstlisting}
-The data are expected at \code{Dataset/export\_1/} and \code{RES.xlsx}; the paths can be changed in \code{.env}. Indexes and
-results are written to \code{artifacts/}. Each notebook loads saved results instead of calling the LLM again, unless
-\code{RERUN\_EVAL = True}. The API key is read only from \code{.env}, which must not be committed.
+The API key is read only from \code{.env}, which is excluded from git. The same file can override any setting, for example
+\code{LLM\_MODEL} (default \code{gpt-5.4-mini}), \code{LLM\_REQUESTS\_PER\_MINUTE} (a client-side throttle if the API reports
+rate limits), \code{EMBEDDING\_DEVICE} (\code{cuda} or \code{cpu}) and the data paths \code{DOCUMENTS\_DIR}, \code{QA\_PATH}
+and \code{ARTIFACTS\_DIR}. \code{.env.example} lists them all.
+
+\paragraph{Step 2: running the experiments.}
+Open the notebooks in Jupyter or VS Code with the kernel \code{.venv/bin/python} and run them in the order of
+\cref{tab:notebooks}. Each notebook needs the outputs of the previous ones. Every evaluation cell first looks for its
+result file in \code{artifacts/results/}. If the file exists, the cell loads it; otherwise, the cell runs the system on the
+100 questions and saves the result. Setting \code{RERUN\_EVAL = True} forces a new run. The notebooks in the repository are
+saved with their outputs, so the results can also be read without running anything.
+
+\begin{table}[h]
+\centering\small
+\caption{The notebooks, in the order in which they must be run. Agent latencies are the means measured in our run.}\label{tab:notebooks}
+\begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+\toprule
+Notebook & What it does & Cost \\
+\midrule
+1.~\code{EDA\_topic} & data exploration and topic analysis (\cref{sec:data}) & no API calls \\
+2.~\code{Baseline} & builds the FAISS index (once), evaluates the baseline & about 1\,h on GPU for the index; 100 LLM calls \\
+3.~\code{HybridSearch} & builds the BM25 index, measures Hit@5 and MRR@5, evaluates Hybrid and BM25 RAG
+  & under 1\,min for the index; 200 LLM calls \\
+4.~\code{Agent} & evaluates the three agents & 300 questions with 1--4 tool calls each; 4.6, 11.1 and 14.5\,s per question,
+  8 questions in parallel \\
+\code{LateChunking} & optional; future work, not evaluated in this report & GPU recommended \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The data statistics, Hit@5 and MRR@5 are deterministic and are reproduced exactly. The LLM runs at temperature~0, but the
+API does not guarantee identical outputs, and web search results change over time. A rerun can therefore give answer
+metrics that differ slightly from \cref{tab:main}. The difference is largest for the two agents that search the web.
+
+\paragraph{Step 3: the demo.}
+\code{demo.py} asks one question to one or more of the systems. It needs the FAISS index from notebook~2 and the API key.
+If the BM25 index does not exist yet, the script builds it on first use.
+\begin{lstlisting}[language=bash]
+uv run python demo.py "<a question in Vietnamese>"              # default system: agent-web
+uv run python demo.py "<question>" --system bm25 agent-web-official
+uv run python demo.py --example 34 --system all                 # RES question 34, all systems
+\end{lstlisting}
+The options are the question itself, or \code{-{}-example N} for question $N$ (0-based) of \code{RES.xlsx}, in which case the
+reference document and answer are printed first, and \code{-{}-system} with one or more of \code{baseline}, \code{hybrid},
+\code{bm25}, \code{agent}, \code{agent-web} and \code{agent-web-official} (or \code{all}). For each system the script prints the answer
+and a note. For the three RAG systems the note lists the retrieved source files. For the agents it lists the tool calls,
+the web domains used and the time taken. \Cref{sec:demo} shows an example.
 
 %=====================================================================================
 \section{Conclusion}\label{sec:conclusion}
@@ -907,11 +1024,15 @@ and accurately, stating the document numbers and articles: {query}
 \end{lstlisting}
 
 %=====================================================================================
-\section{Project structure}\label{app:structure}
+\section{Repository structure}\label{app:structure}
 %=====================================================================================
+Layout of the repository \repolink.
 \begin{lstlisting}
 Dataset/export_1/          16,440 legal documents (.txt)
 RES.xlsx                   2,745 question-answer pairs
+pyproject.toml, uv.lock    dependencies, pinned to exact versions
+.env.example               template of .env (API key and settings)
+README.md                  short guide (in Vietnamese)
 demo.py                    command-line demo of all systems
 notebooks/
   EDA_topic.ipynb          data exploration, topic analysis
@@ -930,10 +1051,8 @@ src/rag_assignment/
   agent.py                 tools, system prompt, LangGraph ReAct graph, run_agent()
   compare.py               paired comparison with the baseline (Wilcoxon), metrics by group
   testset.py               diverse synthetic test set from the corpus (future work)
-report/
-  make_assets.py           regenerates every table and figure of this report
-  main.tex                 this report
-artifacts/                 FAISS and BM25 indexes, evaluation results (generated)
+report/                    this report
+artifacts/                 FAISS and BM25 indexes, evaluation results (generated, not in git)
 \end{lstlisting}
 
 \end{document}
